@@ -34,6 +34,7 @@ const COMPANIES = [
 
 const NFRA_API = "https://www.nfra.gov.cn/cbircweb/recordproduct/getProductList";
 const PAGE_SIZE = 50;
+const PAGES_PER_BATCH = 5; // 每次请求最多抓5页(250条)，确保在10秒内完成
 
 // ============================================================
 // 工具函数
@@ -76,50 +77,81 @@ async function fetchNfraPage(orgid, classid, pageIndex) {
 }
 
 // ============================================================
-// 全量抓取
+// 分批全量抓取：每次只抓 PAGES_PER_BATCH 页
+// 前端通过 fromPage 参数控制从哪页开始抓
+// 返回 { done, nextPage, total, totalPages, fetched } 供前端判断是否继续
 // ============================================================
-async function fullFetch(orgid, classid) {
-  const first = await fetchNfraPage(orgid, classid, 1);
-  const total = first.total;
-  const totalPages = Math.ceil(total / PAGE_SIZE);
+async function fetchBatch(orgid, classid, fromPage) {
+  // 先获取 total（通过第一页）
+  let total;
+  let startPage = fromPage;
 
-  let all = [];
-  for (const row of first.rows) {
-    all.push({ id: row.id, name: (row.name || "").trim() });
-  }
+  if (fromPage === 1) {
+    const first = await fetchNfraPage(orgid, classid, 1);
+    total = first.total;
+    // 返回第一页的产品 + 后续页并发
+    var products = [];
+    for (const row of first.rows) {
+      products.push({ id: row.id, name: (row.name || "").trim() });
+    }
+    startPage = 2;
+    // 还能抓 PAGES_PER_BATCH - 1 页
+    const totalPages = Math.ceil(total / PAGE_SIZE);
+    const endPage = Math.min(startPage + PAGES_PER_BATCH - 2, totalPages);
 
-  const BATCH = 15;
-  for (let start = 2; start <= totalPages; start += BATCH) {
-    const end = Math.min(start + BATCH - 1, totalPages);
+    if (startPage <= totalPages) {
+      const promises = [];
+      for (let p = startPage; p <= endPage; p++) {
+        promises.push(fetchNfraPage(orgid, classid, p));
+      }
+      const results = await Promise.all(promises);
+      for (const data of results) {
+        for (const row of data.rows) {
+          products.push({ id: row.id, name: (row.name || "").trim() });
+        }
+      }
+      const nextPage = endPage + 1;
+      return {
+        products,
+        total,
+        totalPages,
+        nextPage: nextPage > totalPages ? null : nextPage,
+        done: nextPage > totalPages,
+      };
+    } else {
+      return { products, total, totalPages, nextPage: null, done: true };
+    }
+  } else {
+    // 非第一批：先快速获取 total
+    const probe = await fetchNfraPage(orgid, classid, 1);
+    total = probe.total;
+    const totalPages = Math.ceil(total / PAGE_SIZE);
+    const endPage = Math.min(fromPage + PAGES_PER_BATCH - 1, totalPages);
+
     const promises = [];
-    for (let p = start; p <= end; p++) {
+    for (let p = fromPage; p <= endPage; p++) {
       promises.push(fetchNfraPage(orgid, classid, p));
     }
     const results = await Promise.all(promises);
+    var products = [];
     for (const data of results) {
       for (const row of data.rows) {
-        all.push({ id: row.id, name: (row.name || "").trim() });
+        products.push({ id: row.id, name: (row.name || "").trim() });
       }
     }
+    const nextPage = endPage + 1;
+    return {
+      products,
+      total,
+      totalPages,
+      nextPage: nextPage > totalPages ? null : nextPage,
+      done: nextPage > totalPages,
+    };
   }
-
-  // 反转：最后一页最后一个在最前面
-  all.reverse();
-
-  const now = new Date().toISOString();
-  return {
-    total,
-    products: all.map((p) => ({
-      id: p.id,
-      name: p.name,
-      addedAt: now,
-      isNew: false,
-    })),
-  };
 }
 
 // ============================================================
-// 增量检查
+// 增量检查：只查最后一页，看有没有新产品
 // ============================================================
 async function incrementalCheck(orgid, classid, existingData) {
   const oldTotal = existingData.total;
@@ -175,76 +207,15 @@ async function incrementalCheck(orgid, classid, existingData) {
 }
 
 // ============================================================
-// 刷新单个公司
-// ============================================================
-async function refreshCompany(orgid) {
-  const company = COMPANIES.find((c) => c.orgid === Number(orgid));
-  if (!company) return { ok: false, error: "未知的公司ID" };
-
-  const store = getKV();
-  const kvKey = `company_${orgid}`;
-  const existing = await store.get(kvKey, { type: "json" });
-  const now = new Date().toISOString();
-
-  let result;
-  let mode;
-
-  if (!existing) {
-    mode = "full";
-    const data = await fullFetch(company.orgid, company.classid);
-    result = {
-      orgid: company.orgid,
-      classid: company.classid,
-      name: company.name,
-      total: data.total,
-      lastFullUpdate: now,
-      lastCheckTime: now,
-      products: data.products,
-    };
-  } else {
-    mode = "incremental";
-    const check = await incrementalCheck(company.orgid, company.classid, existing);
-
-    if (check.changed) {
-      result = {
-        ...existing,
-        total: check.total,
-        lastCheckTime: now,
-        products: check.products,
-      };
-      result.newCount = check.newCount;
-    } else {
-      result = { ...existing, lastCheckTime: now };
-      result.newCount = 0;
-    }
-  }
-
-  await store.setJSON(kvKey, result);
-
-  return {
-    ok: true,
-    orgid: company.orgid,
-    name: company.name,
-    mode,
-    total: result.total,
-    newCount: result.newCount || 0,
-    lastCheckTime: result.lastCheckTime,
-  };
-}
-
-// ============================================================
 // 主路由
 // ============================================================
 export default async (req) => {
   const url = new URL(req.url);
   let path = url.pathname;
-  // Netlify Functions v2 config.path="/api/*" 时, req.url pathname 就是 /api/xxx
-  // 去掉 /api 前缀得到子路由
   if (path.startsWith("/api")) {
     path = path.slice(4) || "/";
   }
 
-  // OPTIONS
   if (req.method === "OPTIONS") {
     return new Response(null, {
       status: 204,
@@ -296,14 +267,8 @@ export default async (req) => {
       const data = await store.get(`company_${orgid}`, { type: "json" });
       if (!data) {
         return jsonResp({
-          ok: true,
-          orgid: Number(orgid),
-          hasData: false,
-          total: 0,
-          products: [],
-          page: 1,
-          pageSize: 50,
-          totalPages: 0,
+          ok: true, orgid: Number(orgid), hasData: false,
+          total: 0, products: [], page: 1, pageSize: 50, totalPages: 0,
         });
       }
       const page = Math.max(1, parseInt(url.searchParams.get("page") || "1", 10));
@@ -313,26 +278,136 @@ export default async (req) => {
       const pageProducts = data.products.slice(start, start + pageSize);
 
       return jsonResp({
-        ok: true,
-        orgid: data.orgid,
-        name: data.name,
-        hasData: true,
-        total: data.total,
-        lastCheckTime: data.lastCheckTime,
+        ok: true, orgid: data.orgid, name: data.name, hasData: true,
+        total: data.total, lastCheckTime: data.lastCheckTime,
         lastFullUpdate: data.lastFullUpdate,
-        page,
-        pageSize,
-        totalPages,
-        products: pageProducts,
+        page, pageSize, totalPages, products: pageProducts,
       });
     }
 
-    // POST /refresh/:orgid
+    // POST /refresh/:orgid?fromPage=N
+    // 分批全量抓取。前端循环调用:
+    //   第1次: POST /refresh/708798?fromPage=1
+    //   返回 { done:false, nextPage:6, ... }
+    //   第2次: POST /refresh/708798?fromPage=6
+    //   ...直到 done:true
+    // 如果已有数据且 fromPage 未指定，则做增量检查
     const refMatch = path.match(/^\/refresh\/(\d+)$/);
     if (refMatch && req.method === "POST") {
       const orgid = refMatch[1];
-      const result = await refreshCompany(orgid);
-      return jsonResp(result);
+      const company = COMPANIES.find((c) => c.orgid === Number(orgid));
+      if (!company) return errResp("未知的公司ID", 404);
+
+      const store = getKV();
+      const kvKey = `company_${orgid}`;
+      const fromPage = parseInt(url.searchParams.get("fromPage") || "0", 10);
+      const now = new Date().toISOString();
+
+      // fromPage > 0 表示全量分批抓取模式
+      if (fromPage > 0) {
+        const batch = await fetchBatch(company.orgid, company.classid, fromPage);
+
+        // 读取已有的临时数据（分批过程中逐步追加）
+        const tempKey = `temp_${orgid}`;
+        const tempData = await store.get(tempKey, { type: "json" });
+        const existingProducts = tempData ? tempData.products : [];
+        const allProducts = [...existingProducts, ...batch.products.map(p => ({
+          id: p.id, name: p.name, addedAt: now, isNew: false,
+        }))];
+
+        if (batch.done) {
+          // 全部抓取完成，反转并保存正式数据
+          allProducts.reverse();
+          const finalData = {
+            orgid: company.orgid,
+            classid: company.classid,
+            name: company.name,
+            total: batch.total,
+            lastFullUpdate: now,
+            lastCheckTime: now,
+            products: allProducts,
+          };
+          await store.setJSON(kvKey, finalData);
+          // 清理临时数据
+          try { await store.delete(tempKey); } catch(e) {}
+
+          return jsonResp({
+            ok: true, done: true, orgid: company.orgid, name: company.name,
+            mode: "full", total: batch.total, totalPages: batch.totalPages,
+            newCount: 0, lastCheckTime: now,
+          });
+        } else {
+          // 还没抓完，保存临时数据
+          await store.setJSON(tempKey, { products: allProducts });
+
+          return jsonResp({
+            ok: true, done: false, nextPage: batch.nextPage,
+            orgid: company.orgid, name: company.name,
+            total: batch.total, totalPages: batch.totalPages,
+            fetchedSoFar: allProducts.length,
+          });
+        }
+      }
+
+      // fromPage=0 或未指定: 自动判断模式
+      const existing = await store.get(kvKey, { type: "json" });
+
+      if (!existing) {
+        // 没有数据，启动分批全量抓取（第一批）
+        const batch = await fetchBatch(company.orgid, company.classid, 1);
+        const products = batch.products.map(p => ({
+          id: p.id, name: p.name, addedAt: now, isNew: false,
+        }));
+
+        if (batch.done) {
+          // 小公司一批就搞定了
+          products.reverse();
+          const finalData = {
+            orgid: company.orgid, classid: company.classid, name: company.name,
+            total: batch.total, lastFullUpdate: now, lastCheckTime: now,
+            products,
+          };
+          await store.setJSON(kvKey, finalData);
+          return jsonResp({
+            ok: true, done: true, orgid: company.orgid, name: company.name,
+            mode: "full", total: batch.total, totalPages: batch.totalPages,
+            newCount: 0, lastCheckTime: now,
+          });
+        } else {
+          // 需要继续抓取
+          const tempKey = `temp_${orgid}`;
+          await store.setJSON(tempKey, { products });
+          return jsonResp({
+            ok: true, done: false, nextPage: batch.nextPage,
+            orgid: company.orgid, name: company.name,
+            total: batch.total, totalPages: batch.totalPages,
+            fetchedSoFar: products.length,
+          });
+        }
+      } else {
+        // 已有数据，增量检查
+        const check = await incrementalCheck(company.orgid, company.classid, existing);
+        if (check.changed) {
+          const result = {
+            ...existing, total: check.total, lastCheckTime: now,
+            products: check.products,
+          };
+          await store.setJSON(kvKey, result);
+          return jsonResp({
+            ok: true, done: true, orgid: company.orgid, name: company.name,
+            mode: "incremental", total: check.total,
+            newCount: check.newCount, lastCheckTime: now,
+          });
+        } else {
+          existing.lastCheckTime = now;
+          await store.setJSON(kvKey, existing);
+          return jsonResp({
+            ok: true, done: true, orgid: company.orgid, name: company.name,
+            mode: "incremental", total: existing.total,
+            newCount: 0, lastCheckTime: now,
+          });
+        }
+      }
     }
 
     return errResp("Not Found", 404);
