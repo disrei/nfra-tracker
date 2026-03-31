@@ -237,15 +237,11 @@ async function refreshCompany(orgid) {
 // ============================================================
 export default async (req) => {
   const url = new URL(req.url);
-  // 从 redirect 中提取真实路径: /api/xxx -> /.netlify/functions/api/xxx
-  // 但 Netlify redirect 会把 /api/companies -> /.netlify/functions/api/companies
-  // req.url 此时的 pathname 是 /.netlify/functions/api/xxx
-  // 我们需要提取 /api 之后的部分
   let path = url.pathname;
-  // 处理 Netlify redirect: /.netlify/functions/api/xxx -> /xxx
-  const funcPrefix = "/.netlify/functions/api";
-  if (path.startsWith(funcPrefix)) {
-    path = path.slice(funcPrefix.length) || "/";
+  // Netlify Functions v2 config.path="/api/*" 时, req.url pathname 就是 /api/xxx
+  // 去掉 /api 前缀得到子路由
+  if (path.startsWith("/api")) {
+    path = path.slice(4) || "/";
   }
 
   // OPTIONS
