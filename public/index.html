@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>保险产品备案追踪</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: #f0f2f5; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: #1a1a2e; line-height: 1.6; }
+a { color: #2563eb; text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* --- Top bar --- */
+.topbar { background: linear-gradient(135deg, #1a365d 0%, #2d3748 100%); color: #fff; padding: 16px 24px; display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 100; box-shadow: 0 2px 8px rgba(0,0,0,0.15); }
+.topbar h1 { font-size: 18px; font-weight: 700; }
+.topbar-right { display: flex; gap: 10px; align-items: center; }
+.btn { padding: 8px 18px; border-radius: 6px; border: none; font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.2s; display: inline-flex; align-items: center; gap: 6px; }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-primary { background: #3b82f6; color: #fff; }
+.btn-primary:hover:not(:disabled) { background: #2563eb; }
+.btn-outline { background: rgba(255,255,255,0.1); color: #fff; border: 1px solid rgba(255,255,255,0.3); }
+.btn-outline:hover:not(:disabled) { background: rgba(255,255,255,0.2); }
+.btn-sm { padding: 6px 14px; font-size: 12px; }
+.btn-danger { background: #ef4444; color: #fff; }
+.btn-danger:hover:not(:disabled) { background: #dc2626; }
+
+/* --- Container --- */
+.container { max-width: 1100px; margin: 0 auto; padding: 20px 16px; }
+
+/* --- Company list view --- */
+.view { display: none; }
+.view.active { display: block; }
+
+.summary-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
+.summary-bar .label { font-size: 14px; color: #64748b; }
+.badge { display: inline-block; padding: 3px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.badge-blue { background: #dbeafe; color: #1d4ed8; }
+.badge-green { background: #dcfce7; color: #16a34a; }
+.badge-gray { background: #f1f5f9; color: #64748b; }
+
+.company-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+.company-card { background: #fff; border-radius: 10px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); cursor: pointer; transition: all 0.2s; border: 2px solid transparent; position: relative; }
+.company-card:hover { border-color: #3b82f6; box-shadow: 0 4px 12px rgba(59,130,246,0.15); transform: translateY(-2px); }
+.company-card .cc-name { font-size: 16px; font-weight: 700; color: #1a365d; margin-bottom: 6px; }
+.company-card .cc-meta { font-size: 12px; color: #94a3b8; display: flex; flex-wrap: wrap; gap: 8px; }
+.company-card .cc-meta span { display: inline-flex; align-items: center; gap: 3px; }
+.company-card .cc-nodata { position: absolute; top: 12px; right: 14px; font-size: 11px; background: #fef3c7; color: #92400e; padding: 2px 10px; border-radius: 999px; }
+.company-card .cc-count { font-size: 24px; font-weight: 800; color: #3b82f6; margin: 8px 0; }
+.company-card .cc-count small { font-size: 13px; font-weight: 400; color: #94a3b8; }
+
+/* --- Loading / Status --- */
+.status-bar { background: #fff; border-radius: 8px; padding: 14px 20px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); display: none; font-size: 13px; }
+.status-bar.show { display: flex; align-items: center; gap: 10px; }
+.spinner-sm { display: inline-block; width: 16px; height: 16px; border: 2px solid #3b82f6; border-top-color: transparent; border-radius: 50%; animation: spin 0.7s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.progress-text { color: #64748b; }
+
+/* --- Product detail view --- */
+.detail-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+.detail-header h2 { font-size: 20px; font-weight: 700; color: #1a365d; }
+.detail-meta { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; color: #94a3b8; }
+.detail-meta span { display: inline-flex; align-items: center; gap: 4px; }
+
+.back-link { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; margin-bottom: 16px; color: #3b82f6; cursor: pointer; }
+.back-link:hover { color: #2563eb; }
+
+/* --- Product table --- */
+.product-table-wrap { background: #fff; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); overflow: hidden; }
+.product-table { width: 100%; border-collapse: collapse; }
+.product-table thead th { text-align: left; padding: 12px 16px; border-bottom: 2px solid #e2e8f0; font-size: 13px; color: #64748b; font-weight: 600; background: #f8fafc; }
+.product-table tbody tr { transition: background 0.15s; }
+.product-table tbody tr:hover { background: #f0f7ff; }
+.product-table tbody td { padding: 10px 16px; font-size: 14px; border-bottom: 1px solid #f1f5f9; }
+.product-table tbody tr.is-new { background: #fffbeb; }
+.product-table tbody tr.is-new:hover { background: #fef3c7; }
+
+.tag-new { display: inline-block; background: #fbbf24; color: #78350f; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; margin-left: 8px; letter-spacing: 0.5px; animation: pulse 2s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
+
+.time-cell { font-size: 12px; color: #94a3b8; white-space: nowrap; }
+
+/* --- Pagination --- */
+.pager { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 16px; flex-wrap: wrap; }
+.pager-btn { min-width: 36px; height: 36px; border: 1px solid #e2e8f0; background: #fff; color: #374151; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; cursor: pointer; transition: all 0.15s; }
+.pager-btn:hover:not(:disabled):not(.active) { background: #eff6ff; border-color: #3b82f6; color: #3b82f6; }
+.pager-btn.active { background: #3b82f6; color: #fff; border-color: #3b82f6; }
+.pager-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.pager-info { font-size: 12px; color: #94a3b8; margin: 0 8px; }
+
+/* --- Toast --- */
+.toast-container { position: fixed; bottom: 24px; right: 24px; z-index: 999; display: flex; flex-direction: column; gap: 8px; }
+.toast { padding: 12px 20px; border-radius: 8px; font-size: 13px; font-weight: 500; box-shadow: 0 4px 12px rgba(0,0,0,0.15); animation: slideIn 0.3s ease; }
+.toast-success { background: #dcfce7; color: #166534; }
+.toast-error { background: #fee2e2; color: #991b1b; }
+.toast-info { background: #dbeafe; color: #1e40af; }
+@keyframes slideIn { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: none; } }
+
+/* --- Responsive --- */
+@media (max-width: 600px) {
+  .topbar { flex-direction: column; gap: 10px; align-items: flex-start; }
+  .topbar h1 { font-size: 16px; }
+  .company-grid { grid-template-columns: 1fr; }
+  .detail-header { flex-direction: column; align-items: flex-start; }
+  .product-table thead th:nth-child(1),
+  .product-table tbody td:nth-child(1) { display: none; }
+}
+
+/* --- NFRA link --- */
+.nfra-link { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #3b82f6; padding: 2px 10px; background: #eff6ff; border-radius: 4px; text-decoration: none; }
+.nfra-link:hover { background: #dbeafe; text-decoration: none; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <h1>NFRA 保险产品备案追踪</h1>
+  <div class="topbar-right">
+    <button class="btn btn-outline" id="btn-refresh-all" onclick="refreshAll()">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.3"/></svg>
+      更新全部数据
+    </button>
+  </div>
+</div>
+
+<!-- Status bar for refresh progress -->
+<div class="container">
+  <div class="status-bar" id="status-bar">
+    <span class="spinner-sm"></span>
+    <span class="progress-text" id="progress-text">正在更新...</span>
+  </div>
+</div>
+
+<!-- Company List View -->
+<div class="container">
+  <div class="view active" id="view-list">
+    <div class="summary-bar">
+      <span class="label">共</span>
+      <span class="badge badge-blue" id="total-companies">0 家公司</span>
+      <span class="badge badge-green" id="total-with-data">0 家已有数据</span>
+    </div>
+    <div class="company-grid" id="company-grid">
+      <!-- Company cards rendered here -->
+    </div>
+  </div>
+
+  <div class="view" id="view-detail">
+    <div class="back-link" onclick="showList()">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      返回公司列表
+    </div>
+    <div class="detail-header">
+      <div>
+        <h2 id="detail-name">-</h2>
+        <div class="detail-meta">
+          <span id="detail-total">-</span>
+          <span id="detail-time">-</span>
+          <a id="detail-nfra-link" class="nfra-link" href="#" target="_blank" rel="noopener">在 NFRA 官网查看</a>
+        </div>
+      </div>
+      <div style="display: flex; gap: 8px;">
+        <button class="btn btn-primary btn-sm" id="btn-refresh-one" onclick="refreshCurrent()">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.3"/></svg>
+          更新数据
+        </button>
+      </div>
+    </div>
+    <div class="product-table-wrap">
+      <table class="product-table">
+        <thead>
+          <tr>
+            <th style="width:50px">#</th>
+            <th>产品名称</th>
+            <th style="width:160px">录入时间</th>
+          </tr>
+        </thead>
+        <tbody id="product-tbody"></tbody>
+      </table>
+      <div class="pager" id="pager"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Toast -->
+<div class="toast-container" id="toast-container"></div>
+
+<script>
+// ============================================================
+// 配置
+// ============================================================
+const API_BASE = ''; // 同域部署，留空即可；如果跨域部署需改成 Worker URL
+
+// ============================================================
+// 状态
+// ============================================================
+let companies = [];
+let currentOrgid = null;
+let currentPage = 1;
+const PAGE_SIZE = 50;
+
+// ============================================================
+// 工具函数
+// ============================================================
+function escHtml(s) {
+  const d = document.createElement('div');
+  d.textContent = s;
+  return d.innerHTML;
+}
+
+function formatTime(iso) {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  const pad = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+}
+
+function toast(msg, type) {
+  type = type || 'info';
+  const el = document.createElement('div');
+  el.className = 'toast toast-' + type;
+  el.textContent = msg;
+  document.getElementById('toast-container').appendChild(el);
+  setTimeout(function() { el.remove(); }, 4000);
+}
+
+function showStatus(msg) {
+  var bar = document.getElementById('status-bar');
+  bar.classList.add('show');
+  document.getElementById('progress-text').textContent = msg;
+}
+
+function hideStatus() {
+  document.getElementById('status-bar').classList.remove('show');
+}
+
+// ============================================================
+// API 调用
+// ============================================================
+async function apiGet(path) {
+  const res = await fetch(API_BASE + path);
+  return res.json();
+}
+
+async function apiPost(path) {
+  const res = await fetch(API_BASE + path, { method: 'POST' });
+  return res.json();
+}
+
+// ============================================================
+// 公司列表
+// ============================================================
+async function loadCompanies() {
+  try {
+    const data = await apiGet('/api/companies');
+    if (!data.ok) { toast('加载公司列表失败: ' + (data.error || ''), 'error'); return; }
+    companies = data.companies;
+    renderCompanyGrid();
+  } catch (e) {
+    toast('网络错误: ' + e.message, 'error');
+  }
+}
+
+function renderCompanyGrid() {
+  const grid = document.getElementById('company-grid');
+  const withData = companies.filter(c => c.hasData).length;
+  document.getElementById('total-companies').textContent = companies.length + ' 家公司';
+  document.getElementById('total-with-data').textContent = withData + ' 家已有数据';
+
+  let html = '';
+  for (const c of companies) {
+    html += '<div class="company-card" onclick="showDetail(' + c.orgid + ')">';
+    html += '<div class="cc-name">' + escHtml(c.name) + '</div>';
+    if (!c.hasData) {
+      html += '<div class="cc-nodata">未同步</div>';
+      html += '<div class="cc-count">-<small> 产品</small></div>';
+      html += '<div class="cc-meta"><span>尚未获取数据，点击后可手动更新</span></div>';
+    } else {
+      html += '<div class="cc-count">' + c.total + '<small> 个产品</small></div>';
+      html += '<div class="cc-meta">';
+      html += '<span>最后检查: ' + formatTime(c.lastCheckTime) + '</span>';
+      html += '</div>';
+    }
+    html += '</div>';
+  }
+  grid.innerHTML = html;
+}
+
+function showList() {
+  document.getElementById('view-list').classList.add('active');
+  document.getElementById('view-detail').classList.remove('active');
+  currentOrgid = null;
+  loadCompanies(); // 刷新列表数据
+}
+
+// ============================================================
+// 产品详情
+// ============================================================
+async function showDetail(orgid) {
+  currentOrgid = orgid;
+  currentPage = 1;
+  document.getElementById('view-list').classList.remove('active');
+  document.getElementById('view-detail').classList.add('active');
+  await loadProducts();
+}
+
+async function loadProducts() {
+  try {
+    const data = await apiGet('/api/products/' + currentOrgid + '?page=' + currentPage + '&pageSize=' + PAGE_SIZE);
+    if (!data.ok) { toast('加载产品失败', 'error'); return; }
+
+    document.getElementById('detail-name').textContent = data.name || '公司 ' + currentOrgid;
+    document.getElementById('detail-total').textContent = '共 ' + data.total + ' 个产品';
+    document.getElementById('detail-time').textContent = '最后检查: ' + formatTime(data.lastCheckTime);
+
+    // 找到公司配置获取 classid
+    var comp = companies.find(function(c) { return c.orgid === currentOrgid; });
+    var classid = comp ? comp.classid : 1;
+    document.getElementById('detail-nfra-link').href = 'https://www.nfra.gov.cn/cn/view/pages/zaixianfuwu/productList.html?orgid=' + currentOrgid + '&classid=' + classid;
+
+    if (!data.hasData || data.products.length === 0) {
+      document.getElementById('product-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;color:#94a3b8;padding:40px;">暂无数据，请点击"更新数据"按钮获取</td></tr>';
+      document.getElementById('pager').innerHTML = '';
+      return;
+    }
+
+    let html = '';
+    const startIdx = (currentPage - 1) * PAGE_SIZE;
+    for (let i = 0; i < data.products.length; i++) {
+      const p = data.products[i];
+      const rowClass = p.isNew ? ' class="is-new"' : '';
+      const newTag = p.isNew ? '<span class="tag-new">NEW</span>' : '';
+      html += '<tr' + rowClass + '>';
+      html += '<td style="color:#94a3b8">' + (startIdx + i + 1) + '</td>';
+      html += '<td>' + escHtml(p.name) + newTag + '</td>';
+      html += '<td class="time-cell">' + formatTime(p.addedAt) + '</td>';
+      html += '</tr>';
+    }
+    document.getElementById('product-tbody').innerHTML = html;
+
+    renderPager(data.page, data.totalPages, data.total);
+  } catch (e) {
+    toast('网络错误: ' + e.message, 'error');
+  }
+}
+
+function renderPager(page, totalPages, total) {
+  if (totalPages <= 1) { document.getElementById('pager').innerHTML = ''; return; }
+
+  let html = '';
+  html += '<button class="pager-btn" onclick="goPage(1)"' + (page <= 1 ? ' disabled' : '') + '>&laquo;</button>';
+  html += '<button class="pager-btn" onclick="goPage(' + (page-1) + ')"' + (page <= 1 ? ' disabled' : '') + '>&lsaquo;</button>';
+
+  // 显示页码范围
+  let startP = Math.max(1, page - 3);
+  let endP = Math.min(totalPages, page + 3);
+  if (startP > 1) html += '<span class="pager-info">...</span>';
+  for (let p = startP; p <= endP; p++) {
+    html += '<button class="pager-btn' + (p === page ? ' active' : '') + '" onclick="goPage(' + p + ')">' + p + '</button>';
+  }
+  if (endP < totalPages) html += '<span class="pager-info">...</span>';
+
+  html += '<button class="pager-btn" onclick="goPage(' + (page+1) + ')"' + (page >= totalPages ? ' disabled' : '') + '>&rsaquo;</button>';
+  html += '<button class="pager-btn" onclick="goPage(' + totalPages + ')"' + (page >= totalPages ? ' disabled' : '') + '>&raquo;</button>';
+  html += '<span class="pager-info">第 ' + page + '/' + totalPages + ' 页，共 ' + total + ' 条</span>';
+
+  document.getElementById('pager').innerHTML = html;
+}
+
+function goPage(p) {
+  currentPage = p;
+  loadProducts();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+// ============================================================
+// 刷新操作
+// ============================================================
+async function refreshCurrent() {
+  if (!currentOrgid) return;
+  const btn = document.getElementById('btn-refresh-one');
+  btn.disabled = true;
+  btn.textContent = '更新中...';
+  showStatus('正在更新数据，请稍候...');
+
+  try {
+    const data = await apiPost('/api/refresh/' + currentOrgid);
+    if (data.ok) {
+      const modeText = data.mode === 'full' ? '全量同步' : '增量检查';
+      let msg = data.name + ' ' + modeText + '完成，共 ' + data.total + ' 个产品';
+      if (data.newCount > 0) msg += '，新增 ' + data.newCount + ' 个';
+      toast(msg, 'success');
+      currentPage = 1;
+      await loadProducts();
+    } else {
+      toast('更新失败: ' + (data.error || ''), 'error');
+    }
+  } catch (e) {
+    toast('网络错误: ' + e.message, 'error');
+  }
+
+  btn.disabled = false;
+  btn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.3"/></svg> 更新数据';
+  hideStatus();
+}
+
+async function refreshAll() {
+  const btn = document.getElementById('btn-refresh-all');
+  if (!confirm('将依次更新全部 ' + companies.length + ' 家公司的数据，可能需要几分钟，确认继续？')) return;
+
+  btn.disabled = true;
+  let done = 0;
+  const total = companies.length;
+  const failed = [];
+
+  for (const c of companies) {
+    done++;
+    showStatus('正在更新 (' + done + '/' + total + '): ' + c.name + '...');
+    try {
+      const resp = await apiPost('/api/refresh/' + c.orgid);
+      if (!resp.ok) {
+        failed.push(c);
+        toast(c.name + ' 更新失败: ' + (resp.error || ''), 'error');
+      }
+    } catch (e) {
+      failed.push(c);
+      toast(c.name + ' 更新失败: ' + e.message, 'error');
+    }
+  }
+
+  // 失败的自动重试一次
+  if (failed.length > 0) {
+    showStatus('正在重试 ' + failed.length + ' 家失败的公司...');
+    let retryDone = 0;
+    let stillFailed = 0;
+    for (const c of failed) {
+      retryDone++;
+      showStatus('重试 (' + retryDone + '/' + failed.length + '): ' + c.name + '...');
+      try {
+        const resp = await apiPost('/api/refresh/' + c.orgid);
+        if (!resp.ok) stillFailed++;
+      } catch (e) {
+        stillFailed++;
+      }
+    }
+    if (stillFailed > 0) {
+      toast(stillFailed + ' 家公司重试后仍失败，可稍后再点更新', 'error');
+    } else {
+      toast('重试全部成功', 'success');
+    }
+  }
+
+  hideStatus();
+  toast('全部更新完成', 'success');
+  btn.disabled = false;
+  await loadCompanies();
+}
+
+// ============================================================
+// 初始化
+// ============================================================
+loadCompanies();
+</script>
+</body>
+</html>
